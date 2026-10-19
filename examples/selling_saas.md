@@ -16,8 +16,8 @@ billing period ends.
 # mix.exs
 defp deps do
   [
-    {:stripe_managed, "~> 0.1"},
-    {:phoenix, "~> 1.7"},
+    {:stripe_managed, "~> 0.2"},
+    {:phoenix, "~> 1.8"},
     # ...
   ]
 end

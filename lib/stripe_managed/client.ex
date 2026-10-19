@@ -130,9 +130,9 @@ defmodule StripeManaged.Client do
         method: method,
         url: Config.base_url(opts) <> path,
         headers: headers(method, opts),
+        # No :retry_delay: Req 0.7 ignores a 429/503 Retry-After header when it is set.
         retry: :transient,
-        max_retries: Keyword.get(opts, :max_retries, 2),
-        retry_delay: &retry_delay/1
+        max_retries: Keyword.get(opts, :max_retries, 2)
       )
       |> put_params(method, params)
 
@@ -177,8 +177,6 @@ defmodule StripeManaged.Client do
     |> Map.drop(["starting_after", "ending_before", :ending_before])
     |> Map.put(:starting_after, last_id)
   end
-
-  defp retry_delay(n), do: Integer.pow(2, n) * 500
 
   @doc false
   def flatten_params(params) when is_map(params) do

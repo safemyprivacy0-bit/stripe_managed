@@ -212,6 +212,18 @@ defmodule StripeManaged.ClientTest do
     assert error.message =~ "Network error"
   end
 
+  test "retries wait as long as the Retry-After header asks", %{opts: opts} do
+    opts = Keyword.put(opts, :max_retries, 1)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %StripeManaged.Error{status: 503}} = Client.get("/v1/error/503", opts)
+      end)
+
+    # Without Retry-After: 0 the first retry would wait about 1 s.
+    assert log =~ "will retry in 0ms"
+  end
+
   describe "list_paginated/3 edge cases" do
     test "stops when has_more is true but data is empty", %{opts: opts} do
       assert Client.list_paginated("/v1/paginated_empty_has_more", %{}, opts) |> Enum.to_list() ==

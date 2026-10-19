@@ -2,6 +2,19 @@
 
 ## 0.2.0
 
+### Changed
+
+- Requires Elixir 1.17+ and Erlang/OTP 27+ (was Elixir 1.16+ and OTP 26+).
+  The test suite's Cowboy 2.20 needs cowlib 2.21, which doesn't compile on
+  OTP 26, and Elixir 1.16 doesn't run on OTP 27.
+- Requires Req 0.7 (was 0.5). Req before 0.6.1 decoded compressed and archive
+  response bodies without a size limit (CVE-2026-49755). All dependencies are
+  updated to their latest stable releases.
+- Retries use Req's default backoff: about 1 s, then 2 s, with jitter (was
+  0.5 s, then 1 s). A 429 or 503 response with a `Retry-After` header still
+  waits as long as the header asks. Req 0.7 ignores that header when a client
+  sets its own delay, so this client no longer sets one.
+
 ### Fixed
 
 - POST requests now send an `Idempotency-Key` header. Transient failures are

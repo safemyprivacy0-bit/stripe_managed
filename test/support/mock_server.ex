@@ -360,6 +360,12 @@ defmodule StripeManaged.MockServer do
     })
   end
 
+  match "/v1/error/503" do
+    conn
+    |> put_resp_header("retry-after", "0")
+    |> json(503, %{"error" => %{"type" => "api_error", "message" => "Service unavailable"}})
+  end
+
   match _ do
     json(conn, 404, %{"error" => %{"type" => "invalid_request_error", "message" => "Not found"}})
   end

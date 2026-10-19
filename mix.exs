@@ -8,7 +8,7 @@ defmodule StripeManaged.MixProject do
     [
       app: :stripe_managed,
       version: @version,
-      elixir: "~> 1.16",
+      elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       name: "StripeManaged",
@@ -31,11 +31,11 @@ defmodule StripeManaged.MixProject do
 
   defp deps do
     [
-      {:req, "~> 0.5"},
+      {:req, "~> 0.7"},
       {:jason, "~> 1.4"},
       {:plug, "~> 1.16", optional: true},
-      {:ex_doc, "~> 0.34", only: :dev, runtime: false},
-      {:plug_cowboy, "~> 2.7", only: :test}
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:plug_cowboy, "~> 2.9", only: :test}
     ]
   end
 
