@@ -1,5 +1,5 @@
 defmodule StripeManaged.CheckoutSessionTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias StripeManaged.{CheckoutSession, TestHelpers}
 

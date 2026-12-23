@@ -7,7 +7,7 @@ defmodule StripeManaged.DefaultOptsTest do
 
   alias StripeManaged.TestHelpers
 
-  setup do
+  setup_all do
     opts = TestHelpers.test_opts()
     Application.put_env(:stripe_managed, :api_key, opts[:api_key])
     Application.put_env(:stripe_managed, :base_url, opts[:base_url])

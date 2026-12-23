@@ -11,14 +11,16 @@ defmodule StripeManaged.Client do
   described in `StripeManaged.Config`, the following are supported:
 
     * `:idempotency_key` - `Idempotency-Key` header for POST requests.
-      When omitted, a random key is generated per call so that automatic
-      retries of a POST can never create duplicate objects.
+      When omitted, `nil`, or empty, a random key is generated per call so that
+      automatic retries of a POST can never create duplicate objects.
     * `:max_retries` - retries for transient failures (default: `2`).
   """
 
   alias StripeManaged.{Config, Error}
 
   @type response :: {:ok, map()} | {:error, Error.t()}
+
+  @max_page_size 100
 
   @doc """
   Performs a GET request.
@@ -63,26 +65,31 @@ defmodule StripeManaged.Client do
   @doc """
   Lists resources with auto-pagination support.
 
-  Returns a Stream that lazily fetches pages. If a page request fails,
-  the stream emits a single `{:error, %StripeManaged.Error{}}` element
-  and halts.
+  Returns a Stream that lazily fetches pages of 100 items, Stripe's maximum.
+  Pass `limit` to change the page size. If a page request fails, the stream
+  emits a single `{:error, %StripeManaged.Error{}}` element and halts.
+
+  With `ending_before`, the stream pages backward from that object and emits
+  items in chronological order, like Stripe's own libraries.
   """
   @spec list_paginated(String.t(), map(), keyword()) :: Enumerable.t()
   def list_paginated(path, params \\ %{}, opts \\ []) do
+    params = Map.new(params, fn {key, value} -> {to_string(key), value} end)
+    backward? = params["ending_before"] != nil and params["starting_after"] == nil
+    cursor = if backward?, do: "ending_before", else: "starting_after"
+
     Stream.resource(
-      fn -> params end,
+      fn -> Map.put_new(params, "limit", @max_page_size) end,
       fn
         nil ->
           {:halt, nil}
 
         params ->
           case get_with_params(path, params, opts) do
-            {:ok, %{"data" => [_ | _] = data, "has_more" => true}} ->
-              last_id = data |> List.last() |> Map.get("id")
-              {data, put_starting_after(params, last_id)}
-
-            {:ok, %{"data" => data}} when is_list(data) ->
-              {data, nil}
+            {:ok, %{"data" => data} = body} when is_list(data) ->
+              data = if backward?, do: Enum.reverse(data), else: data
+              {errors, next_params} = next_page(List.last(data), body, params, cursor)
+              {data ++ errors, next_params}
 
             {:ok, body} ->
               {[{:error, Error.from_response(body, 200)}], nil}
@@ -105,7 +112,8 @@ defmodule StripeManaged.Client do
       "/v1/customers/..%2Fcharges"
 
   Raises `ArgumentError` for a `nil` or empty segment, which would otherwise
-  silently turn a retrieve into a list request.
+  silently turn a retrieve into a list request, and for `"."` and `".."`,
+  which servers resolve to a parent path even when encoded.
   """
   @spec path(String.t(), [String.t()]) :: String.t()
   def path(base, segments) do
@@ -116,6 +124,10 @@ defmodule StripeManaged.Client do
 
   defp encode_segment(segment) when segment in [nil, ""] do
     raise ArgumentError, "expected a non-empty ID, got: #{inspect(segment)}"
+  end
+
+  defp encode_segment(segment) when segment in [".", ".."] do
+    raise ArgumentError, "expected an ID, got a relative path segment: #{inspect(segment)}"
   end
 
   defp encode_segment(segment) do
@@ -131,7 +143,7 @@ defmodule StripeManaged.Client do
         url: Config.base_url(opts) <> path,
         headers: headers(method, opts),
         # No :retry_delay: Req 0.7 ignores a 429/503 Retry-After header when it is set.
-        retry: :transient,
+        retry: &retry?/2,
         max_retries: Keyword.get(opts, :max_retries, 2)
       )
       |> put_params(method, params)
@@ -148,6 +160,28 @@ defmodule StripeManaged.Client do
     end
   end
 
+  defp next_page(%{"id" => id}, %{"has_more" => true}, params, cursor) when is_binary(id),
+    do: {[], Map.put(params, cursor, id)}
+
+  # Without an ID there is no cursor, and repeating the same request would loop forever.
+  defp next_page(%{}, %{"has_more" => true} = body, _params, _cursor),
+    do: {[{:error, Error.from_response(body, 200)}], nil}
+
+  defp next_page(_last, _body, _params, _cursor), do: {[], nil}
+
+  # Req's :transient rules plus 409, which Stripe sends while an earlier attempt
+  # with the same idempotency key is still running.
+  defp retry?(_request, %Req.Response{status: status}),
+    do: status in [408, 409, 429, 500, 502, 503, 504]
+
+  defp retry?(_request, %Req.TransportError{reason: reason}),
+    do: reason in [:timeout, :econnrefused, :closed]
+
+  defp retry?(_request, %Req.HTTPError{protocol: :http2, reason: reason}),
+    do: reason in [:unprocessed, :pool_not_available]
+
+  defp retry?(_request, _exception), do: false
+
   defp put_params(req, _method, nil), do: req
   defp put_params(req, :post, params), do: Req.merge(req, form: flatten_params(params))
   defp put_params(req, _method, params), do: Req.merge(req, params: flatten_params(params))
@@ -162,7 +196,8 @@ defmodule StripeManaged.Client do
   # The key is fixed before Req runs, so every retry of the same POST
   # carries the same key and Stripe deduplicates it.
   defp idempotency_header(:post, opts) do
-    key = Keyword.get_lazy(opts, :idempotency_key, &generate_idempotency_key/0)
+    key = Keyword.get(opts, :idempotency_key)
+    key = if key in [nil, ""], do: generate_idempotency_key(), else: key
     [{"idempotency-key", key}]
   end
 
@@ -170,12 +205,6 @@ defmodule StripeManaged.Client do
 
   defp generate_idempotency_key do
     :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
-  end
-
-  defp put_starting_after(params, last_id) do
-    params
-    |> Map.drop(["starting_after", "ending_before", :ending_before])
-    |> Map.put(:starting_after, last_id)
   end
 
   @doc false
@@ -188,6 +217,11 @@ defmodule StripeManaged.Client do
 
   # nil values are omitted; pass "" to unset a field in Stripe.
   defp flatten_key(_key, nil), do: []
+
+  # Stripe takes every timestamp as Unix seconds.
+  defp flatten_key(key, %DateTime{} = value), do: [{key, DateTime.to_unix(value)}]
+
+  defp flatten_key(key, value) when is_struct(value), do: [{key, to_string(value)}]
 
   defp flatten_key(key, value) when is_map(value) do
     Enum.flat_map(value, fn {k, v} ->

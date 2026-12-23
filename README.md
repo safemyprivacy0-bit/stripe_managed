@@ -168,7 +168,9 @@ defmodule MyAppWeb.StripeWebhookController do
 
       {:ok, %{"type" => "invoice.payment_failed"} = event} ->
         invoice = event["data"]["object"]
-        MyApp.Billing.handle_payment_failure(invoice["subscription"])
+        # Since API version 2025-03-31.basil, the subscription lives under "parent"
+        subscription_id = invoice["parent"]["subscription_details"]["subscription"]
+        MyApp.Billing.handle_payment_failure(subscription_id)
         send_resp(conn, 200, "ok")
 
       {:ok, _event} ->
@@ -197,9 +199,10 @@ plug Plug.Parsers,
 # lib/my_app_web/cache_body_reader.ex
 defmodule MyAppWeb.CacheBodyReader do
   def read_body(conn, opts) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn, opts)
-    conn = Plug.Conn.assign(conn, :raw_body, body)
-    {:ok, body, conn}
+    # A body over the size limit returns {:more, ...}, which Plug.Parsers turns into a 413
+    with {:ok, body, conn} <- Plug.Conn.read_body(conn, opts) do
+      {:ok, body, Plug.Conn.assign(conn, :raw_body, body)}
+    end
   end
 end
 ```
@@ -376,7 +379,9 @@ StripeManaged.Subscription.list_all(%{status: "active"})
 |> Enum.count()
 ```
 
-The stream fetches pages lazily - it only hits the API when you consume more items.
+The stream fetches pages lazily - it only hits the API when you consume more items. Each page holds 100 items, Stripe's maximum, so a long list takes as few requests as possible. Pass `limit` for smaller pages.
+
+With `ending_before`, the stream pages backward from that object and returns items in chronological order, like Stripe's own libraries.
 
 If a page request fails, the stream emits a single `{:error, %StripeManaged.Error{}}` element and stops, so check for it when consuming large lists.
 
@@ -399,7 +404,7 @@ Override global config on any call. Useful for multi-tenant setups or testing:
 
 ## Retries and idempotency
 
-Transient failures (network errors, 429, 5xx) are retried up to 2 times with exponential backoff. Every POST carries an `Idempotency-Key` header, generated per call, so a retried request never creates a duplicate refund or checkout session. Pass your own key to make retries across calls safe too:
+Transient failures (network errors, 409, 429, 5xx) are retried up to 2 times with exponential backoff. Every POST carries an `Idempotency-Key` header, generated per call, so a retried request never creates a duplicate refund or checkout session. Pass your own key to make retries across calls safe too:
 
 ```elixir
 StripeManaged.Refund.create(%{payment_intent: "pi_abc123"},
@@ -408,7 +413,7 @@ StripeManaged.Refund.create(%{payment_intent: "pi_abc123"},
 )
 ```
 
-Parameters set to `nil` are omitted from requests. Send `""` to unset a field in Stripe.
+Parameters set to `nil` are omitted from requests. Send `""` to unset a field in Stripe. A `DateTime` is sent as a Unix timestamp, and other structs, such as `Date` or `Decimal`, as strings.
 
 ## Error handling
 

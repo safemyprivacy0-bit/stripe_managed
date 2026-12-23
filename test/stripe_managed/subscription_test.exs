@@ -1,5 +1,5 @@
 defmodule StripeManaged.SubscriptionTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias StripeManaged.{Subscription, TestHelpers}
 
@@ -81,6 +81,28 @@ defmodule StripeManaged.SubscriptionTest do
     test "cancel_at_period_end: false cancels immediately", %{opts: opts} do
       assert {:ok, sub} = Subscription.cancel("sub_test123", %{cancel_at_period_end: false}, opts)
       assert sub["status"] == "canceled"
+    end
+
+    test "immediate cancel omits cancel_at_period_end, which Stripe rejects there", %{opts: opts} do
+      opts = Keyword.put(opts, :base_url, opts[:base_url] <> "/v1/echo")
+
+      for params <- [
+            %{cancel_at_period_end: false, prorate: true},
+            %{"cancel_at_period_end" => "false", "prorate" => true}
+          ] do
+        assert {:ok, echo} = Subscription.cancel("sub_test123", params, opts)
+        assert echo["method"] == "DELETE"
+        assert echo["query_string"] == "prorate=true"
+      end
+    end
+
+    test "an unknown cancel_at_period_end value never cancels immediately", %{opts: opts} do
+      opts = Keyword.put(opts, :base_url, opts[:base_url] <> "/v1/echo")
+
+      assert {:ok, echo} =
+               Subscription.cancel("sub_test123", %{"cancel_at_period_end" => "on"}, opts)
+
+      assert echo["method"] == "POST"
     end
   end
 

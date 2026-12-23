@@ -9,14 +9,12 @@ defmodule StripeManaged.IntegrationTest do
 
   @moduletag :integration
 
-  setup do
-    key = System.get_env("STRIPE_TEST_KEY")
+  if System.get_env("STRIPE_TEST_KEY") in [nil, ""] do
+    @moduletag skip: "STRIPE_TEST_KEY is not set"
+  end
 
-    if is_nil(key) do
-      :skip
-    else
-      %{opts: [api_key: key]}
-    end
+  setup do
+    %{opts: [api_key: System.fetch_env!("STRIPE_TEST_KEY")]}
   end
 
   describe "Product lifecycle" do

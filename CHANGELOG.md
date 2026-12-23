@@ -14,6 +14,11 @@
   0.5 s, then 1 s). A 429 or 503 response with a `Retry-After` header still
   waits as long as the header asks. Req 0.7 ignores that header when a client
   sets its own delay, so this client no longer sets one.
+- `list_all/2` and `Client.list_paginated/3` fetch 100 items per request (was
+  Stripe's default of 10), so reading a long list takes 10 times fewer
+  requests. Pass `limit` to change the page size.
+- With `ending_before`, `list_all/2` returns items in chronological order, like
+  Stripe's own libraries.
 
 ### Fixed
 
@@ -38,6 +43,26 @@
   an object.
 - Auto-pagination no longer crashes when Stripe returns `has_more: true` with
   an empty page, and emits an error for an unexpected response shape.
+- `list_all/2` with `ending_before` returned the wrong items after the first
+  page: it turned around and paged forward past the cursor.
+- Auto-pagination emits an error instead of requesting the same page forever
+  when the last item of a page has no `id`.
+- Errors with HTTP status 401 and 429 have the types `:authentication` and
+  `:rate_limit`. Stripe sends both as `invalid_request_error`, so the
+  documented types never matched.
+- An error response whose `error` field is not an object returns
+  `{:error, %StripeManaged.Error{}}` instead of raising.
+- `idempotency_key: nil` or `""` gets a generated key. Before, the POST was sent
+  without a usable key, and an automatic retry could create a duplicate refund.
+- A 409 response is retried. Stripe sends it while an earlier attempt with the
+  same idempotency key is still running.
+- The IDs `"."` and `".."` raise `ArgumentError`. URL-encoding leaves them
+  unchanged, so they pointed the request at a parent path.
+- `Subscription.cancel/3` with `cancel_at_period_end: false` no longer sends
+  that parameter to the cancel endpoint, which doesn't accept it. The string
+  `"false"` cancels immediately too, instead of sending an update.
+- `DateTime` parameters are sent as Unix timestamps and other structs, such as
+  `Date` or `Decimal`, as strings, instead of raising.
 
 ### Added
 
@@ -52,7 +77,9 @@
 ### Documentation
 
 - README and the Phoenix example read `current_period_end` from subscription
-  items, where it lives since API version `2025-03-31.basil`.
+  items, and an invoice's subscription from `parent.subscription_details`,
+  where they live since API version `2025-03-31.basil`.
+- The `CacheBodyReader` example no longer crashes on a body over the size limit.
 - New sections on retries and idempotency, and on errors during
   auto-pagination.
 - HexDocs now include the changelog, the Phoenix example, and the license.

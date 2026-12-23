@@ -40,15 +40,18 @@ defmodule StripeManaged.Subscription do
 
   Pass `cancel_at_period_end: true` to cancel at the end of the current
   billing period instead. Stripe doesn't accept that parameter on the cancel
-  endpoint, so this is sent as a subscription update. Use
+  endpoint, so this is sent as a subscription update. `false` cancels
+  immediately, like leaving the parameter out. Use
   `update(id, %{cancel_at_period_end: false})` to undo a scheduled cancellation.
   """
   @spec cancel(String.t(), map(), keyword()) :: Client.response()
   def cancel(id, params \\ %{}, opts \\ []) do
-    if Map.get(params, :cancel_at_period_end) || Map.get(params, "cancel_at_period_end") do
-      update(id, params, opts)
-    else
+    # Only an explicit false (or no value) may cancel immediately: that can't be undone.
+    if (params[:cancel_at_period_end] || params["cancel_at_period_end"]) in [nil, false, "false"] do
+      params = Map.drop(params, [:cancel_at_period_end, "cancel_at_period_end"])
       Client.delete_with_params(Client.path(@path, [id]), params, opts)
+    else
+      update(id, params, opts)
     end
   end
 

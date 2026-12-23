@@ -1,5 +1,5 @@
 defmodule StripeManaged.ProductTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias StripeManaged.{Product, TestHelpers}
 

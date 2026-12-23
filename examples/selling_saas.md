@@ -159,7 +159,8 @@ defmodule MyAppWeb.WebhookController do
   end
 
   defp handle_event(%{"type" => "invoice.payment_failed", "data" => %{"object" => invoice}}) do
-    MyApp.Billing.handle_payment_failure(invoice["subscription"])
+    # Since API version 2025-03-31.basil, the subscription lives under "parent"
+    MyApp.Billing.handle_payment_failure(invoice["parent"]["subscription_details"]["subscription"])
   end
 
   defp handle_event(_event), do: :ok
@@ -181,9 +182,10 @@ plug Plug.Parsers,
 # lib/my_app_web/cache_body_reader.ex
 defmodule MyAppWeb.CacheBodyReader do
   def read_body(conn, opts) do
-    {:ok, body, conn} = Plug.Conn.read_body(conn, opts)
-    conn = Plug.Conn.assign(conn, :raw_body, body)
-    {:ok, body, conn}
+    # A body over the size limit returns {:more, ...}, which Plug.Parsers turns into a 413
+    with {:ok, body, conn} <- Plug.Conn.read_body(conn, opts) do
+      {:ok, body, Plug.Conn.assign(conn, :raw_body, body)}
+    end
   end
 end
 ```

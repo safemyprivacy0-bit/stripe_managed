@@ -1,5 +1,5 @@
 defmodule StripeManaged.ClientTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias StripeManaged.{Client, TestHelpers}
 
@@ -71,17 +71,6 @@ defmodule StripeManaged.ClientTest do
     assert Client.flatten_params(input) == input
   end
 
-  test "list_paginated/3 fetches multiple pages", %{opts: opts} do
-    items = Client.list_paginated("/v1/paginated", %{}, opts) |> Enum.to_list()
-    assert length(items) == 4
-    assert Enum.map(items, & &1["id"]) == ["item_1", "item_2", "item_3", "item_4"]
-  end
-
-  test "list_paginated/3 with default params", %{opts: opts} do
-    items = Client.list_paginated("/v1/products", %{}, opts) |> Enum.to_list()
-    assert length(items) == 2
-  end
-
   describe "request headers" do
     setup %{opts: opts} do
       %{echo_opts: Keyword.put(opts, :base_url, opts[:base_url] <> "/v1/echo")}
@@ -108,6 +97,15 @@ defmodule StripeManaged.ClientTest do
       opts = Keyword.put(opts, :idempotency_key, "order-42")
       assert {:ok, echo} = Client.post("/x", %{}, opts)
       assert echo["headers"]["idempotency-key"] == "order-42"
+    end
+
+    test "POST with a nil or empty idempotency key still gets a generated one", %{
+      echo_opts: opts
+    } do
+      for key <- [nil, ""] do
+        assert {:ok, echo} = Client.post("/x", %{}, Keyword.put(opts, :idempotency_key, key))
+        assert byte_size(echo["headers"]["idempotency-key"] || "") == 32
+      end
     end
 
     test "GET and DELETE don't send an idempotency key", %{echo_opts: opts} do
@@ -177,6 +175,11 @@ defmodule StripeManaged.ClientTest do
       assert_raise ArgumentError, ~r/non-empty ID/, fn -> Client.path("/v1/customers", [""]) end
     end
 
+    test "raises for dot segments, which servers resolve to a parent path" do
+      assert_raise ArgumentError, fn -> Client.path("/v1/customers", ["."]) end
+      assert_raise ArgumentError, fn -> Client.path("/v1/customers", [".."]) end
+    end
+
     test "resource modules send encoded IDs", %{opts: opts} do
       opts = Keyword.put(opts, :base_url, opts[:base_url] <> "/v1/echo")
       assert {:ok, echo} = StripeManaged.Customer.retrieve("../charges", opts)
@@ -204,61 +207,25 @@ defmodule StripeManaged.ClientTest do
     assert flat == [{"expand[0]", "customer"}, {"expand[1]", "subscription"}]
   end
 
+  test "flatten_params/1 encodes DateTime as a Unix timestamp and other structs as strings" do
+    params = %{
+      created: %{gte: ~U[2026-01-01 00:00:00Z]},
+      metadata: %{day: ~D[2026-01-01]},
+      success_url: URI.parse("https://example.com/ok")
+    }
+
+    assert Enum.sort(Client.flatten_params(params)) == [
+             {"created[gte]", 1_767_225_600},
+             {"metadata[day]", "2026-01-01"},
+             {"success_url", "https://example.com/ok"}
+           ]
+  end
+
   test "returns network error when the server is unreachable" do
     opts = [api_key: "sk_test_fake", base_url: "http://localhost:1", max_retries: 0]
 
     assert {:error, error} = Client.get("/v1/products", opts)
     assert error.type == :network
     assert error.message =~ "Network error"
-  end
-
-  test "retries wait as long as the Retry-After header asks", %{opts: opts} do
-    opts = Keyword.put(opts, :max_retries, 1)
-
-    log =
-      ExUnit.CaptureLog.capture_log(fn ->
-        assert {:error, %StripeManaged.Error{status: 503}} = Client.get("/v1/error/503", opts)
-      end)
-
-    # Without Retry-After: 0 the first retry would wait about 1 s.
-    assert log =~ "will retry in 0ms"
-  end
-
-  describe "list_paginated/3 edge cases" do
-    test "stops when has_more is true but data is empty", %{opts: opts} do
-      assert Client.list_paginated("/v1/paginated_empty_has_more", %{}, opts) |> Enum.to_list() ==
-               []
-    end
-
-    test "emits error and halts when a later page fails", %{opts: opts} do
-      opts = Keyword.put(opts, :max_retries, 0)
-      items = Client.list_paginated("/v1/paginated_error", %{}, opts) |> Enum.to_list()
-
-      assert [%{"id" => "item_1"}, {:error, %StripeManaged.Error{status: 500}}] = items
-    end
-
-    test "emits error for an unexpected response shape", %{opts: opts} do
-      assert [{:error, %StripeManaged.Error{type: :api_error}}] =
-               Client.list_paginated("/v1/paginated_not_a_list", %{}, opts) |> Enum.to_list()
-    end
-
-    test "emits error for a failed first page", %{opts: opts} do
-      assert [{:error, %StripeManaged.Error{status: 404}}] =
-               Client.list_paginated("/v1/error/404", %{}, opts) |> Enum.to_list()
-    end
-
-    test "is lazy and fetches only needed pages", %{opts: opts} do
-      assert Client.list_paginated("/v1/paginated", %{}, opts) |> Enum.take(1) == [
-               %{"id" => "item_1"}
-             ]
-    end
-
-    test "replaces user-supplied cursor params with starting_after", %{opts: opts} do
-      items =
-        Client.list_paginated("/v1/paginated", %{"ending_before" => "x"}, opts)
-        |> Enum.map(& &1["id"])
-
-      assert items == ["item_1", "item_2", "item_3", "item_4"]
-    end
   end
 end

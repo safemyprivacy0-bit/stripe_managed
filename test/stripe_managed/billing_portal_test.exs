@@ -1,5 +1,5 @@
 defmodule StripeManaged.BillingPortalTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias StripeManaged.{BillingPortal, TestHelpers}
 

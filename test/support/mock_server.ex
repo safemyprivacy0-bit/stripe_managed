@@ -319,6 +319,33 @@ defmodule StripeManaged.MockServer do
     json(conn, 200, %{"object" => "product", "id" => "prod_1"})
   end
 
+  # A list of 1000 items that follows Stripe's cursor rules. Every item carries
+  # the query it was fetched with, so tests can count the requests.
+  get "/v1/numbered" do
+    limit = String.to_integer(conn.query_params["limit"] || "10")
+
+    {first, last, has_more} =
+      case conn.query_params do
+        %{"ending_before" => "item_" <> n} ->
+          last = String.to_integer(n) - 1
+          first = max(last - limit + 1, 1)
+          {first, last, first > 1}
+
+        params ->
+          "item_" <> n = params["starting_after"] || "item_0"
+          first = String.to_integer(n) + 1
+          last = min(first + limit - 1, 1000)
+          {first, last, last < 1000}
+      end
+
+    data = for n <- first..last//1, do: %{"id" => "item_#{n}", "query" => conn.query_string}
+    json(conn, 200, %{"object" => "list", "data" => data, "has_more" => has_more})
+  end
+
+  get "/v1/paginated_no_id" do
+    json(conn, 200, %{"object" => "list", "data" => [%{"amount" => 1}], "has_more" => true})
+  end
+
   # -- Pagination test --
 
   get "/v1/paginated" do
@@ -354,9 +381,15 @@ defmodule StripeManaged.MockServer do
   match "/v1/error/401" do
     json(conn, 401, %{
       "error" => %{
-        "type" => "authentication_error",
+        "type" => "invalid_request_error",
         "message" => "Invalid API Key provided"
       }
+    })
+  end
+
+  match "/v1/error/409" do
+    json(conn, 409, %{
+      "error" => %{"type" => "idempotency_error", "code" => "idempotency_key_in_use"}
     })
   end
 

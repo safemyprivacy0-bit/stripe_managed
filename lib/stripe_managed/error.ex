@@ -23,9 +23,9 @@ defmodule StripeManaged.Error do
   defstruct [:type, :code, :message, :param, :status]
 
   @doc false
-  def from_response(%{"error" => error}, status) do
+  def from_response(%{"error" => %{} = error}, status) do
     %__MODULE__{
-      type: parse_type(error["type"]),
+      type: parse_type(status, error["type"]),
       code: error["code"],
       message: error["message"] || "Unknown error",
       param: error["param"],
@@ -35,7 +35,7 @@ defmodule StripeManaged.Error do
 
   def from_response(_body, status) do
     %__MODULE__{
-      type: :api_error,
+      type: parse_type(status, nil),
       message: "Unexpected response (HTTP #{status})",
       status: status
     }
@@ -49,11 +49,11 @@ defmodule StripeManaged.Error do
     }
   end
 
-  defp parse_type("api_error"), do: :api_error
-  defp parse_type("card_error"), do: :card_error
-  defp parse_type("idempotency_error"), do: :idempotency_error
-  defp parse_type("invalid_request_error"), do: :invalid_request
-  defp parse_type("authentication_error"), do: :authentication
-  defp parse_type("rate_limit_error"), do: :rate_limit
-  defp parse_type(_), do: :api_error
+  # Stripe reports 401 and 429 as "invalid_request_error"; only the status tells them apart.
+  defp parse_type(401, _type), do: :authentication
+  defp parse_type(429, _type), do: :rate_limit
+  defp parse_type(_status, "card_error"), do: :card_error
+  defp parse_type(_status, "idempotency_error"), do: :idempotency_error
+  defp parse_type(_status, "invalid_request_error"), do: :invalid_request
+  defp parse_type(_status, _type), do: :api_error
 end

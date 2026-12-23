@@ -63,6 +63,22 @@ defmodule StripeManaged.ErrorTest do
       assert error.type == :api_error
     end
 
+    test "derives authentication and rate limit errors from the HTTP status" do
+      # Stripe's only types are api, card, idempotency and invalid_request errors.
+      body = %{"error" => %{"type" => "invalid_request_error", "message" => "No"}}
+
+      assert Error.from_response(body, 401).type == :authentication
+      assert Error.from_response(body, 429).type == :rate_limit
+      assert Error.from_response("<html>", 429).type == :rate_limit
+      assert Error.from_response(body, 400).type == :invalid_request
+    end
+
+    test "handles an error that is not an object" do
+      error = Error.from_response(%{"error" => "bad gateway"}, 502)
+      assert error.type == :api_error
+      assert error.message == "Unexpected response (HTTP 502)"
+    end
+
     test "handles missing message" do
       body = %{"error" => %{"type" => "api_error"}}
       error = Error.from_response(body, 500)
