@@ -387,12 +387,6 @@ defmodule StripeManaged.MockServer do
     })
   end
 
-  match "/v1/error/409" do
-    json(conn, 409, %{
-      "error" => %{"type" => "idempotency_error", "code" => "idempotency_key_in_use"}
-    })
-  end
-
   match "/v1/error/503" do
     conn
     |> put_resp_header("retry-after", "0")
