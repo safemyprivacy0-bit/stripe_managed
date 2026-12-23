@@ -3,8 +3,19 @@ defmodule StripeManaged.PaginationTest do
 
   alias StripeManaged.{Client, TestHelpers}
 
+  # The mock server reports each "/v1/numbered" request to the pid in the API key.
   setup do
-    %{opts: TestHelpers.test_opts()}
+    pid = self() |> :erlang.pid_to_list() |> to_string()
+    %{opts: Keyword.put(TestHelpers.test_opts(), :api_key, pid)}
+  end
+
+  # Queries of the requests the server received from this test, in order.
+  defp received_requests do
+    receive do
+      {:request, query} -> [URI.decode_query(query) | received_requests()]
+    after
+      0 -> []
+    end
   end
 
   test "list_paginated/3 fetches multiple pages", %{opts: opts} do
@@ -23,14 +34,21 @@ defmodule StripeManaged.PaginationTest do
       items = Client.list_paginated("/v1/numbered", %{}, opts) |> Enum.to_list()
 
       assert Enum.map(items, & &1["id"]) == Enum.map(1..1000, &"item_#{&1}")
-      assert items |> Enum.uniq_by(& &1["query"]) |> length() == 10
+
+      requests = received_requests()
+      assert length(requests) == 10
+      assert Enum.all?(requests, &(&1["limit"] == "100"))
     end
 
     test "keeps the caller's limit", %{opts: opts} do
       for params <- [%{limit: 7}, %{"limit" => 7}] do
         items = Client.list_paginated("/v1/numbered", params, opts) |> Enum.take(14)
-        assert Enum.map(items, & &1["query"]) |> Enum.uniq() |> length() == 2
-        assert hd(items)["query"] == "limit=7"
+        assert Enum.map(items, & &1["id"]) == Enum.map(1..14, &"item_#{&1}")
+
+        assert received_requests() == [
+                 %{"limit" => "7"},
+                 %{"limit" => "7", "starting_after" => "item_7"}
+               ]
       end
     end
   end
@@ -68,6 +86,7 @@ defmodule StripeManaged.PaginationTest do
       for params <- [%{starting_after: "item_850"}, %{"starting_after" => "item_850"}] do
         items = Client.list_paginated("/v1/numbered", params, opts) |> Enum.map(& &1["id"])
         assert items == Enum.map(851..1000, &"item_#{&1}")
+        assert length(received_requests()) == 2
       end
     end
 
@@ -75,6 +94,7 @@ defmodule StripeManaged.PaginationTest do
       for params <- [%{ending_before: "item_251"}, %{"ending_before" => "item_251"}] do
         items = Client.list_paginated("/v1/numbered", params, opts) |> Enum.take(1000)
         assert Enum.map(items, & &1["id"]) == Enum.map(250..1//-1, &"item_#{&1}")
+        assert length(received_requests()) == 3
       end
     end
 

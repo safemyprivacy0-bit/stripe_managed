@@ -319,9 +319,12 @@ defmodule StripeManaged.MockServer do
     json(conn, 200, %{"object" => "product", "id" => "prod_1"})
   end
 
-  # A list of 1000 items that follows Stripe's cursor rules. Every item carries
-  # the query it was fetched with, so tests can count the requests.
+  # A list of 1000 items that follows Stripe's cursor rules. The API key is the
+  # pid of the test, which gets a message for every request the server receives.
   get "/v1/numbered" do
+    ["Bearer " <> pid] = get_req_header(conn, "authorization")
+    send(:erlang.list_to_pid(to_charlist(pid)), {:request, conn.query_string})
+
     limit = String.to_integer(conn.query_params["limit"] || "10")
 
     {first, last, has_more} =
@@ -338,7 +341,7 @@ defmodule StripeManaged.MockServer do
           {first, last, last < 1000}
       end
 
-    data = for n <- first..last//1, do: %{"id" => "item_#{n}", "query" => conn.query_string}
+    data = for n <- first..last//1, do: %{"id" => "item_#{n}"}
     json(conn, 200, %{"object" => "list", "data" => data, "has_more" => has_more})
   end
 
