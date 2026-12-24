@@ -47,6 +47,8 @@
   page: it turned around and paged forward past the cursor.
 - Auto-pagination emits an error instead of requesting the same page forever
   when the last item of a page has no `id`.
+- Auto-pagination emits an error and stops when the API repeats a cursor.
+  Before, a repeated page or a cycle of pages made the stream endless.
 - Errors with HTTP status 401 and 429 have the types `:authentication` and
   `:rate_limit`. Stripe sends both as `invalid_request_error`, so the
   documented types never matched.

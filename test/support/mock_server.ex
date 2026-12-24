@@ -319,11 +319,9 @@ defmodule StripeManaged.MockServer do
     json(conn, 200, %{"object" => "product", "id" => "prod_1"})
   end
 
-  # A list of 1000 items that follows Stripe's cursor rules. The API key is the
-  # pid of the test, which gets a message for every request the server receives.
+  # A list of 1000 items that follows Stripe's cursor rules.
   get "/v1/numbered" do
-    ["Bearer " <> pid] = get_req_header(conn, "authorization")
-    send(:erlang.list_to_pid(to_charlist(pid)), {:request, conn.query_string})
+    report_request(conn)
 
     limit = String.to_integer(conn.query_params["limit"] || "10")
 
@@ -347,6 +345,20 @@ defmodule StripeManaged.MockServer do
 
   get "/v1/paginated_no_id" do
     json(conn, 200, %{"object" => "list", "data" => [%{"amount" => 1}], "has_more" => true})
+  end
+
+  # Ignores the cursor and returns the same page forever.
+  get "/v1/paginated_same_page" do
+    report_request(conn)
+    data = [%{"id" => "item_1"}, %{"id" => "item_2"}]
+    json(conn, 200, %{"object" => "list", "data" => data, "has_more" => true})
+  end
+
+  # Page A leads to page B, and page B leads back to page A.
+  get "/v1/paginated_cycle" do
+    report_request(conn)
+    id = if conn.query_params["starting_after"] == "item_a", do: "item_b", else: "item_a"
+    json(conn, 200, %{"object" => "list", "data" => [%{"id" => id}], "has_more" => true})
   end
 
   # -- Pagination test --
@@ -398,6 +410,13 @@ defmodule StripeManaged.MockServer do
 
   match _ do
     json(conn, 404, %{"error" => %{"type" => "invalid_request_error", "message" => "Not found"}})
+  end
+
+  # The API key is the pid of the test, which gets a message for every request
+  # the server receives.
+  defp report_request(conn) do
+    ["Bearer " <> pid] = get_req_header(conn, "authorization")
+    send(:erlang.list_to_pid(to_charlist(pid)), {:request, conn.query_string})
   end
 
   defp json(conn, status, body) do

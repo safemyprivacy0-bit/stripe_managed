@@ -383,7 +383,7 @@ The stream fetches pages lazily - it only hits the API when you consume more ite
 
 With `ending_before`, the stream pages backward from that object and returns items in chronological order, like Stripe's own libraries.
 
-If a page request fails, the stream emits a single `{:error, %StripeManaged.Error{}}` element and stops, so check for it when consuming large lists.
+If a page request fails or the API repeats a page cursor, the stream emits a single `{:error, %StripeManaged.Error{}}` element and stops, so check for it when consuming large lists.
 
 ## Per-request config
 

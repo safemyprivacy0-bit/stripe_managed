@@ -3,7 +3,7 @@ defmodule StripeManaged.PaginationTest do
 
   alias StripeManaged.{Client, TestHelpers}
 
-  # The mock server reports each "/v1/numbered" request to the pid in the API key.
+  # Mock server routes that count requests report each one to the pid in the API key.
   setup do
     pid = self() |> :erlang.pid_to_list() |> to_string()
     %{opts: Keyword.put(TestHelpers.test_opts(), :api_key, pid)}
@@ -102,5 +102,70 @@ defmodule StripeManaged.PaginationTest do
       items = Client.list_paginated("/v1/paginated_no_id", %{}, opts) |> Enum.take(5)
       assert [%{"amount" => 1}, {:error, %StripeManaged.Error{type: :api_error}}] = items
     end
+  end
+
+  # Enum.take/2 keeps a regression from hanging the test.
+  describe "list_paginated/3 with a repeated cursor" do
+    test "stops when the same page is returned forever", %{opts: opts} do
+      items = Client.list_paginated("/v1/paginated_same_page", %{}, opts) |> Enum.take(20)
+
+      assert ["item_1", "item_2", "item_1", "item_2", {:error, error}] = ids(items)
+      assert %StripeManaged.Error{type: :api_error, message: message} = error
+      assert message =~ "repeated"
+      assert message =~ "item_2"
+
+      assert received_requests() == [
+               %{"limit" => "100"},
+               %{"limit" => "100", "starting_after" => "item_2"}
+             ]
+    end
+
+    test "stops when pages form a cycle A, B, A", %{opts: opts} do
+      items = Client.list_paginated("/v1/paginated_cycle", %{}, opts) |> Enum.take(20)
+
+      assert ["item_a", "item_b", "item_a", {:error, %StripeManaged.Error{type: :api_error}}] =
+               ids(items)
+
+      assert Enum.map(received_requests(), & &1["starting_after"]) == [nil, "item_a", "item_b"]
+    end
+
+    test "stops when the caller's starting_after is repeated", %{opts: opts} do
+      for params <- [%{starting_after: "item_2"}, %{"starting_after" => "item_2"}] do
+        items = Client.list_paginated("/v1/paginated_same_page", params, opts) |> Enum.take(20)
+
+        assert ["item_1", "item_2", {:error, %StripeManaged.Error{type: :api_error}}] = ids(items)
+        assert received_requests() == [%{"limit" => "100", "starting_after" => "item_2"}]
+      end
+    end
+
+    test "stops when the caller's ending_before is repeated", %{opts: opts} do
+      params = %{ending_before: "item_1"}
+      items = Client.list_paginated("/v1/paginated_same_page", params, opts) |> Enum.take(20)
+
+      assert ["item_2", "item_1", {:error, %StripeManaged.Error{type: :api_error}}] = ids(items)
+      assert received_requests() == [%{"limit" => "100", "ending_before" => "item_1"}]
+    end
+
+    test "stops when a later ending_before page is repeated", %{opts: opts} do
+      params = %{ending_before: "item_9"}
+      items = Client.list_paginated("/v1/paginated_same_page", params, opts) |> Enum.take(20)
+
+      assert [
+               "item_2",
+               "item_1",
+               "item_2",
+               "item_1",
+               {:error, %StripeManaged.Error{type: :api_error}}
+             ] = ids(items)
+
+      assert Enum.map(received_requests(), & &1["ending_before"]) == ["item_9", "item_1"]
+    end
+  end
+
+  defp ids(items) do
+    Enum.map(items, fn
+      %{"id" => id} -> id
+      error -> error
+    end)
   end
 end

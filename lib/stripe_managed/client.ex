@@ -68,6 +68,8 @@ defmodule StripeManaged.Client do
   Returns a Stream that lazily fetches pages of 100 items, Stripe's maximum.
   Pass `limit` to change the page size. If a page request fails, the stream
   emits a single `{:error, %StripeManaged.Error{}}` element and halts.
+  If the API repeats a cursor, the stream emits that page's items, then one such
+  error, and halts instead of fetching the same pages forever.
 
   With `ending_before`, the stream pages backward from that object and emits
   items in chronological order, like Stripe's own libraries.
@@ -79,17 +81,17 @@ defmodule StripeManaged.Client do
     cursor = if backward?, do: "ending_before", else: "starting_after"
 
     Stream.resource(
-      fn -> Map.put_new(params, "limit", @max_page_size) end,
+      fn -> {Map.put_new(params, "limit", @max_page_size), MapSet.new([params[cursor]])} end,
       fn
         nil ->
           {:halt, nil}
 
-        params ->
+        {params, used_cursors} ->
           case get_with_params(path, params, opts) do
             {:ok, %{"data" => data} = body} when is_list(data) ->
               data = if backward?, do: Enum.reverse(data), else: data
-              {errors, next_params} = next_page(List.last(data), body, params, cursor)
-              {data ++ errors, next_params}
+              {errors, next} = next_page(List.last(data), body, params, cursor, used_cursors)
+              {data ++ errors, next}
 
             {:ok, body} ->
               {[{:error, Error.from_response(body, 200)}], nil}
@@ -160,14 +162,21 @@ defmodule StripeManaged.Client do
     end
   end
 
-  defp next_page(%{"id" => id}, %{"has_more" => true}, params, cursor) when is_binary(id),
-    do: {[], Map.put(params, cursor, id)}
+  defp next_page(%{"id" => id}, %{"has_more" => true}, params, cursor, used_cursors)
+       when is_binary(id) do
+    if MapSet.member?(used_cursors, id) do
+      message = "Pagination stopped: the API repeated the #{cursor} cursor #{inspect(id)}"
+      {[{:error, %Error{type: :api_error, message: message, status: 200}}], nil}
+    else
+      {[], {Map.put(params, cursor, id), MapSet.put(used_cursors, id)}}
+    end
+  end
 
   # Without an ID there is no cursor, and repeating the same request would loop forever.
-  defp next_page(%{}, %{"has_more" => true} = body, _params, _cursor),
+  defp next_page(%{}, %{"has_more" => true} = body, _params, _cursor, _used_cursors),
     do: {[{:error, Error.from_response(body, 200)}], nil}
 
-  defp next_page(_last, _body, _params, _cursor), do: {[], nil}
+  defp next_page(_last, _body, _params, _cursor, _used_cursors), do: {[], nil}
 
   # Req's :transient rules plus 409, which Stripe sends while an earlier attempt
   # with the same idempotency key is still running.
